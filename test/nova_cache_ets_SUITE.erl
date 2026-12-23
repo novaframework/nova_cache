@@ -53,4 +53,4 @@ sweep_purges_expired_rows(_) ->
 
 strict_invalidation_requires_ttl_default(_) ->
     Spec = #{adapter => nova_cache_ets, invalidation => strict},
-    {error, _} = (catch nova_cache_sup:start_cache(strict_cache, Spec)).
+    {error, _} = nova_cache_sup:start_cache(strict_cache, Spec).
