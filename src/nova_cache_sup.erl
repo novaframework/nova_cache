@@ -3,7 +3,7 @@
 
 -behaviour(supervisor).
 
--export([start_link/0, init/1, start_cache/2, stop_cache/1]).
+-export([start_link/0, init/1, start_cache/2, stop_cache/1, start_invalidator/1]).
 
 start_link() ->
     supervisor:start_link({local, ?MODULE}, ?MODULE, []).
@@ -18,7 +18,7 @@ init([]) ->
         type => worker
     },
     Caches = configured_caches(),
-    {ok, {SupFlags, [Registry | Caches]}}.
+    {ok, {SupFlags, [Registry | invalidator()] ++ Caches}}.
 
 start_cache(Name, Spec) ->
     supervisor:start_child(?MODULE, child_spec(Name, Spec)).
@@ -27,6 +27,28 @@ stop_cache(Name) ->
     case supervisor:terminate_child(?MODULE, Name) of
         ok -> supervisor:delete_child(?MODULE, Name);
         Error -> Error
+    end.
+
+start_invalidator(Mod) ->
+    case Mod:start_link(#{}) of
+        {error, {already_started, _}} -> ignore;
+        Other -> Other
+    end.
+
+invalidator() ->
+    case application:get_env(nova_cache, invalidator, undefined) of
+        undefined ->
+            [];
+        Mod ->
+            [
+                #{
+                    id => nova_cache_invalidator,
+                    start => {?MODULE, start_invalidator, [Mod]},
+                    restart => permanent,
+                    shutdown => 5000,
+                    type => worker
+                }
+            ]
     end.
 
 configured_caches() ->

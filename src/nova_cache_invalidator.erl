@@ -32,9 +32,10 @@ subscribed node.
 -doc """
 Start the transport process.
 
-nova_cache does not start the transport itself; the application includes it
-in its own supervision tree. The transport is selected with the
-`{nova_cache, [{invalidator, Module}]}` app env.
+The transport is selected with the `{nova_cache, [{invalidator, Module}]}`
+app env. nova_cache calls `start_link(#{})` under its own supervisor before
+starting any cache. If the transport is already running and this returns
+`{error, {already_started, Pid}}`, nova_cache uses that process instead.
 """.
 -callback start_link(Opts :: map()) -> {ok, pid()} | {error, term()}.
 -doc """

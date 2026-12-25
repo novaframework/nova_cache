@@ -131,8 +131,9 @@ Return the cached value for `Key`, or compute and store it on a miss.
 
 On a miss `Fun` is called. `{ok, Value}` is stored (with `ttl` from `Opts` if
 given) and returned. `{error, Reason}` is returned and, if `cache_errors` is
-set, also stored as the cached value; a later hit then returns it as
-`{ok, {error, Reason}}`. An exception in `Fun` is returned as
+set, also stored as the cached value. A hit on a cached `{error, Reason}`
+returns `{error, Reason}` when `cache_errors` is set in `Opts`, and
+`{ok, {error, Reason}}` otherwise. An exception in `Fun` is returned as
 `{error, {Class, Reason, Stacktrace}}` and any other return as
 `{error, {bad_fun_return, Other}}`; neither is stored.
 
@@ -150,7 +151,7 @@ cache called `Name` is running.
 fetch(Name, Key, Fun, Opts) ->
     case get(Name, Key) of
         {ok, V} ->
-            {ok, V};
+            hit(V, Opts);
         miss ->
             case maps:get(single_flight, Opts, true) of
                 true -> nova_cache_single_flight:load(Name, Key, Fun, Opts);
@@ -203,16 +204,15 @@ Remove one key or a list of keys locally, then broadcast the removal to other
 nodes through the configured invalidator.
 
 Returns the invalidator's `broadcast/2` result, or `ok` when no invalidator is
-configured. Raises `badmatch` if the local delete does not return `ok`, for
-example when no cache called `Name` is running.
+configured. If the local delete fails, for example with `{error, not_found}`
+when no cache called `Name` is running, that error is returned and nothing is
+broadcast.
 """.
 -spec invalidate(cache_name(), key() | [key()]) -> ok | {error, term()}.
 invalidate(Name, Key) when is_binary(Key) ->
-    ok = delete(Name, Key),
-    broadcast_invalidation(Name, {delete, Name, Key});
+    then_broadcast(delete(Name, Key), Name, {delete, Name, Key});
 invalidate(Name, Keys) when is_list(Keys) ->
-    ok = delete_many(Name, Keys),
-    broadcast_invalidation(Name, {delete_many, Name, Keys}).
+    then_broadcast(delete_many(Name, Keys), Name, {delete_many, Name, Keys}).
 
 -doc """
 Remove every entry from the cache `Name` and broadcast a `clear` event through
@@ -235,6 +235,11 @@ clear(Name) ->
     end.
 
 %% Internal
+
+hit({error, _} = Err, #{cache_errors := CacheErrors}) when CacheErrors =/= false ->
+    Err;
+hit(V, _) ->
+    {ok, V}.
 
 compute_and_store(Name, Key, Fun, Opts) ->
     case safe_apply(Fun) of
@@ -270,6 +275,11 @@ delete_each(_Adapter, _State, []) ->
 delete_each(Adapter, State, [K | Rest]) ->
     _ = Adapter:delete(K, State),
     delete_each(Adapter, State, Rest).
+
+then_broadcast(ok, Name, Event) ->
+    broadcast_invalidation(Name, Event);
+then_broadcast({error, _} = Err, _Name, _Event) ->
+    Err.
 
 broadcast_invalidation(Name, Event) ->
     case application:get_env(nova_cache, invalidator, undefined) of
