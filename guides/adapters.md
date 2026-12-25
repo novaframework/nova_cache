@@ -10,7 +10,7 @@ opaque to `nova_cache` and passed back to every subsequent callback.
 
 In-process ETS table per cache. Direct concurrent reads and writes from the
 caller's process. Periodic sweep purges expired rows. Soft `max_size`
-enforced at sweep time with LRU-on-table-order eviction.
+enforced at sweep time, evicting rows in ETS table order (not LRU).
 
 Configuration:
 
@@ -27,7 +27,8 @@ Configuration:
 
 1. `-behaviour(nova_cache_adapter).`
 2. Implement `start_link/2`, `get/2`, `put/4`, `delete/2`, `delete_many/2`, `clear/1`.
-3. Optionally implement `get_many/2` and `put_many/2`.
+3. Optionally implement `get_many/2` and `put_many/2`. These are reserved;
+   nova_cache does not call them yet.
 4. Register with `nova_cache_registry:register(Name, ?MODULE, State)` from
    `init/1` so the public API can route calls.
 5. Subscribe to invalidation events on startup if you want cluster

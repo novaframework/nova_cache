@@ -13,7 +13,7 @@ build and run.
 | `nova_cache.evict`  | `cache.name`, `reason`  |
 
 `reason` is `ttl` (lazy expiry on get), `sweep` (periodic sweeper), or
-`max_size` (LRU eviction).
+`max_size` (size-bound eviction).
 
 ## Spans
 

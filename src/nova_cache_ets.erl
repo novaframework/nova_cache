@@ -4,7 +4,7 @@ Single-node ETS adapter for `nova_cache`.
 
 Each cache instance owns one gen_server and one ETS table. Reads execute
 directly against ETS from the caller's process (concurrent, lock-free). Writes
-also execute directly. The gen_server handles TTL sweeping, max-size LRU
+also execute directly. The gen_server handles TTL sweeping, max-size
 eviction, and invalidation event handlers.
 
 ## TTL semantics
@@ -17,10 +17,10 @@ before the sweep runs, so sub-second TTLs are still honoured semantically.
 
 ## Max size & eviction
 
-If `max_size` is configured, the gen_server tracks an access-ordered LRU list
-and evicts the least-recently-used row when the table would exceed the bound.
-Per-row access is recorded best-effort via the sweep timer; the bound is soft
-within one sweep interval.
+If `max_size` is configured, each sweep deletes rows until the table is back
+within the bound. Rows are taken in ETS table order, which for a `set` is
+arbitrary: this is not LRU, and recently read rows can be evicted. The bound
+is soft between sweeps.
 
 ## Options
 

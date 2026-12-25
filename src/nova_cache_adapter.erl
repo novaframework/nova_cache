@@ -19,8 +19,8 @@ values are in milliseconds.
 
 ## Optional callbacks
 
-- `get_many/2` and `put_many/2` are batching helpers. If an adapter does not
-  implement them, nova_cache falls back to iterating the single-key callbacks.
+- `get_many/2` and `put_many/2` are reserved batching callbacks. nova_cache
+  does not call them yet, so implementing them has no effect.
 """.
 
 -doc "Cache spec from the `caches` app env, passed unchanged to `start_link/2`. Includes the `adapter` key and any adapter-specific options.".
