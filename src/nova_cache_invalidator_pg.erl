@@ -7,11 +7,10 @@ deliver the event message to every member of the group across the cluster.
 
 This transport depends on the standard `pg` module (no extra dependencies).
 
-nova_cache does not start the transport. Add `{nova_cache_invalidator_pg,
-start_link, [#{}]}` to your own supervision tree before the caches start; the
-argument is ignored. The process registers locally as
-`nova_cache_invalidator_pg` and starts the `nova_cache_pg` `pg` scope if it is
-not already running.
+When `{nova_cache, [{invalidator, nova_cache_invalidator_pg}]}` is set,
+nova_cache starts the transport under its own supervisor before the caches.
+The process registers locally as `nova_cache_invalidator_pg` and starts the
+`nova_cache_pg` `pg` scope if it is not already running.
 """.
 
 -behaviour(nova_cache_invalidator).
