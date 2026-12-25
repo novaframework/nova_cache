@@ -10,7 +10,8 @@
     hit_and_miss_counters/1,
     ttl_evict_counter/1,
     sweep_evict_counter/1,
-    max_size_evict_counter/1
+    max_size_evict_counter/1,
+    refresh_picks_up_otel/1
 ]).
 
 -include_lib("stdlib/include/assert.hrl").
@@ -27,7 +28,8 @@ all() ->
         hit_and_miss_counters,
         ttl_evict_counter,
         sweep_evict_counter,
-        max_size_evict_counter
+        max_size_evict_counter,
+        refresh_picks_up_otel
     ].
 
 init_per_suite(Config) ->
@@ -51,6 +53,7 @@ init_per_suite(Config) ->
         bounded => #{adapter => nova_cache_ets, max_size => 1, sweep_interval => 50}
     }),
     {ok, _} = application:ensure_all_started(nova_cache),
+    ok = nova_cache:refresh_telemetry(),
     Config.
 
 end_per_suite(_Config) ->
@@ -132,6 +135,20 @@ max_size_evict_counter(_Config) ->
     timer:sleep(200),
     Attrs = #{'cache.name' => ~"bounded", reason => ~"max_size"},
     ?assertEqual(2, value('nova_cache.evict', Attrs, metrics())).
+
+refresh_picks_up_otel(_Config) ->
+    persistent_term:put(nova_cache_otel_tracing, false),
+    persistent_term:put(nova_cache_otel_meter, none),
+    ok = nova_cache:put(otel, ~"stale", 1),
+    receive
+        {span, _} -> ct:fail(span_from_cached_disabled_state)
+    after 200 -> ok
+    end,
+    ok = nova_cache:refresh_telemetry(),
+    ok = nova_cache:put(otel, ~"fresh", 1),
+    _ = span('nova_cache.put'),
+    {ok, 1} = nova_cache:get(otel, ~"fresh"),
+    ?assert(value('nova_cache.hit', #{'cache.name' => ~"otel"}, metrics()) >= 1).
 
 span(Name) ->
     receive

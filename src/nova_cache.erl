@@ -33,6 +33,7 @@ ttl_only | strict` knob and netsplit behaviour.
 """.
 
 -include("nova_cache_entry.hrl").
+-include("nova_cache_otel.hrl").
 
 -export([
     get/2,
@@ -44,7 +45,8 @@ ttl_only | strict` knob and netsplit behaviour.
     delete/2,
     delete_many/2,
     invalidate/2,
-    clear/1
+    clear/1,
+    refresh_telemetry/0
 ]).
 
 -doc "Name of a cache, as given in the `caches` app env or to the supervisor.".
@@ -242,6 +244,18 @@ clear(Name) ->
             E
     end.
 
+-doc """
+Re-check which OpenTelemetry modules are available and which meter to use.
+
+nova_cache decides this once, on its first span or counter, and caches the
+answer. Call this after starting the OpenTelemetry SDK, or after adding
+`opentelemetry_api` to a running node, if that happens after the first cache
+call; until then spans and counters follow the cached answer.
+""".
+-spec refresh_telemetry() -> ok.
+refresh_telemetry() ->
+    nova_cache_otel:refresh().
+
 %% Internal
 
 fetched(Name, Key, Fun, Opts) ->
@@ -285,12 +299,10 @@ lookup(Name, Key) ->
             {error, not_found} ->
                 miss
         end,
-    Counter =
-        case Result of
-            {ok, _} -> 'nova_cache.hit';
-            _ -> 'nova_cache.miss'
-        end,
-    ok = nova_cache_otel:count(Counter, 1, #{'cache.name' => atom_to_binary(Name)}),
+    case persistent_term:get(?OTEL_METER, undefined) of
+        none -> ok;
+        _ -> nova_cache_otel:read(Name, Result)
+    end,
     Result.
 
 caches_errors(#{cache_errors := true}) -> true;

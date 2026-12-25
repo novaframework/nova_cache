@@ -34,8 +34,12 @@ before counting the `ttl` eviction.
 ## Enabling
 
 Add `opentelemetry_api` (and `opentelemetry_api_experimental` for counters)
-to your project's `rebar.config`. `nova_cache` detects the modules at runtime
-and starts emitting. No configuration on `nova_cache` itself is required.
+to your project's `rebar.config`. `nova_cache` detects the modules on its
+first span or counter and caches the answer, so a cache read costs one
+`persistent_term` lookup when OpenTelemetry is absent. Counters are emitted
+only once the metrics SDK is running when that check happens. If you start
+the SDK after the first cache call, call `nova_cache:refresh_telemetry/0`
+afterwards. No configuration on `nova_cache` itself is required.
 
 Configure the trace/metric pipeline in your application's own
 OpenTelemetry setup.

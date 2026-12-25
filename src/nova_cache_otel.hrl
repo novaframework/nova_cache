@@ -1,0 +1,1 @@
+-define(OTEL_METER, nova_cache_otel_meter).
