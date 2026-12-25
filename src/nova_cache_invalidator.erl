@@ -21,6 +21,7 @@ Transports must deliver these payloads unchanged to the local handler on every
 subscribed node.
 """.
 
+-doc "Invalidation event. The atom is the cache name.".
 -type event() ::
     {delete, atom(), binary()}
     | {delete_many, atom(), [binary()]}
@@ -28,6 +29,27 @@ subscribed node.
 
 -export_type([event/0]).
 
+-doc """
+Start the transport process.
+
+nova_cache does not start the transport itself; the application includes it
+in its own supervision tree. The transport is selected with the
+`{nova_cache, [{invalidator, Module}]}` app env.
+""".
 -callback start_link(Opts :: map()) -> {ok, pid()} | {error, term()}.
+-doc """
+Register `Handler` for events about the cache `Name` on this node.
+
+Called by an adapter when it starts, if an invalidator is configured.
+`Handler` must be applied to every event for `Name` received from any node,
+including events broadcast from the local node. A handler that raises must not
+take the transport down.
+""".
 -callback subscribe(Name :: atom(), Handler :: fun((event()) -> any())) -> ok | {error, term()}.
+-doc """
+Send `Event` to every node subscribed to the cache `Name`.
+
+Called by `nova_cache:invalidate/2` and `nova_cache:clear/1` after the local
+change. Its return value becomes theirs. Delivery may be best effort.
+""".
 -callback broadcast(Name :: atom(), Event :: event()) -> ok | {error, term()}.

@@ -21,6 +21,21 @@ If `max_size` is configured, the gen_server tracks an access-ordered LRU list
 and evicts the least-recently-used row when the table would exceed the bound.
 Per-row access is recorded best-effort via the sweep timer; the bound is soft
 within one sweep interval.
+
+## Options
+
+Read from the cache spec in the `caches` app env:
+
+- `ttl_default`: TTL in milliseconds, or `infinity` (default).
+- `max_size`: row bound, or `infinity` (default).
+- `sweep_interval`: milliseconds between sweeps. Default 60000.
+- `invalidation`: `best_effort` (default), `ttl_only` or `strict`.
+
+On start the adapter creates a public ETS table, registers the cache, and
+subscribes to the configured invalidator if there is one. Start fails with
+`{strict_invalidation_requires_ttl_default}` if `invalidation` is `strict`
+and `ttl_default` is `infinity`, and with `function_clause` for any other
+`invalidation` value.
 """.
 
 -behaviour(gen_server).
@@ -46,9 +61,12 @@ within one sweep interval.
     ttl_default :: non_neg_integer() | infinity
 }).
 
+-doc false.
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
+-doc "Read `Key` directly from the table. Returns `miss` for an absent key or one whose expiry has passed.".
+-spec get(nova_cache_adapter:key(), #handle{}) -> {ok, nova_cache_adapter:value()} | miss.
 get(Key, #handle{table = T}) ->
     Now = erlang:monotonic_time(millisecond),
     case ets:lookup(T, Key) of
@@ -60,6 +78,11 @@ get(Key, #handle{table = T}) ->
             miss
     end.
 
+-doc "Write directly to the table. The expiry is now plus `ttl` from `Opts`, or `ttl_default` when absent; `infinity` never expires.".
+-spec put(
+    nova_cache_adapter:key(), nova_cache_adapter:value(), nova_cache_adapter:put_opts(), #handle{}
+) ->
+    ok.
 put(Key, Value, Opts, #handle{table = T, ttl_default = Default}) ->
     Now = erlang:monotonic_time(millisecond),
     Ttl = maps:get(ttl, Opts, Default),
@@ -71,18 +94,25 @@ put(Key, Value, Opts, #handle{table = T, ttl_default = Default}) ->
     true = ets:insert(T, {Key, Value, ExpiresAt}),
     ok.
 
+-doc "Delete `Key` from the table.".
+-spec delete(nova_cache_adapter:key(), #handle{}) -> ok.
 delete(Key, #handle{table = T}) ->
     true = ets:delete(T, Key),
     ok.
 
+-doc "Delete each key in `Keys` from the table.".
+-spec delete_many([nova_cache_adapter:key()], #handle{}) -> ok.
 delete_many(Keys, #handle{table = T}) ->
     [ets:delete(T, K) || K <- Keys],
     ok.
 
+-doc "Delete every row in the table.".
+-spec clear(#handle{}) -> ok.
 clear(#handle{table = T}) ->
     true = ets:delete_all_objects(T),
     ok.
 
+-doc false.
 init({Name, Opts}) ->
     TtlDefault = maps:get(ttl_default, Opts, infinity),
     MaxSize = maps:get(max_size, Opts, infinity),
@@ -112,12 +142,15 @@ init({Name, Opts}) ->
         invalidation_mode = Mode
     }}.
 
+-doc false.
 handle_call(_, _, S) ->
     {reply, {error, unknown_call}, S}.
 
+-doc false.
 handle_cast(_, S) ->
     {noreply, S}.
 
+-doc false.
 handle_info(sweep, S = #state{table = T, sweep_interval = I, max_size = Max}) ->
     _ = sweep_expired(T),
     enforce_max_size(T, Max),
@@ -129,6 +162,7 @@ handle_info({nova_cache_invalidation, Event}, S) ->
 handle_info(_, S) ->
     {noreply, S}.
 
+-doc false.
 terminate(_, #state{name = Name}) ->
     nova_cache_registry:unregister(Name),
     ok.

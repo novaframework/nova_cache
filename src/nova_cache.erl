@@ -45,19 +45,42 @@ ttl_only | strict` knob and netsplit behaviour.
     clear/1
 ]).
 
+-doc "Name of a cache, as given in the `caches` app env or to the supervisor.".
 -type cache_name() :: atom().
+-doc "Cache key.".
 -type key() :: binary().
+-doc "Cached value. Any term.".
 -type value() :: term().
+-doc """
+Options for `fetch/4`.
+
+- `ttl`: lifetime in milliseconds of the stored value. Defaults to the
+  adapter's default.
+- `single_flight`: deduplicate concurrent loads of the same key on this node.
+  Default `true`.
+- `cache_errors`: store an `{error, Reason}` result from the load function.
+  `true` stores it for 1000 ms; `{true, #{ttl => T}}` stores it for `T` ms.
+  Default off.
+- `timeout`: how long, in milliseconds, a caller waiting on another caller's
+  in-flight load waits before giving up. Default 5000.
+""".
 -type fetch_opts() :: #{
     ttl => non_neg_integer(),
     single_flight => boolean(),
     cache_errors => boolean() | {true, #{ttl => non_neg_integer()}},
     timeout => non_neg_integer()
 }.
+-doc "Options for `put/4`. `ttl` is the lifetime in milliseconds; when absent the adapter's default applies.".
 -type put_opts() :: #{ttl => non_neg_integer()}.
 
 -export_type([cache_name/0, key/0, value/0, fetch_opts/0, put_opts/0]).
 
+-doc """
+Look up `Key` in the cache `Name`.
+
+Returns `miss` when the key is absent or expired, when the adapter returns an
+error, or when no cache called `Name` is running.
+""".
 -spec get(cache_name(), key()) -> {ok, value()} | miss.
 get(Name, Key) ->
     case nova_cache_registry:lookup(Name) of
@@ -71,6 +94,7 @@ get(Name, Key) ->
             miss
     end.
 
+-doc "Like `get/2`, but returns the value directly, or `Default` on a miss.".
 -spec get(cache_name(), key(), Default :: value()) -> value().
 get(Name, Key, Default) ->
     case get(Name, Key) of
@@ -78,10 +102,17 @@ get(Name, Key, Default) ->
         miss -> Default
     end.
 
+-doc "Store `Value` under `Key` with the adapter's default TTL. Same as `put/4` with empty options.".
 -spec put(cache_name(), key(), value()) -> ok | {error, term()}.
 put(Name, Key, Value) ->
     put(Name, Key, Value, #{}).
 
+-doc """
+Store `Value` under `Key` in the cache `Name`, replacing any existing entry.
+
+Returns the adapter's result, or `{error, not_found}` when no cache called
+`Name` is running. Does not broadcast to other nodes.
+""".
 -spec put(cache_name(), key(), value(), put_opts()) -> ok | {error, term()}.
 put(Name, Key, Value, Opts) ->
     case nova_cache_registry:lookup(Name) of
@@ -89,11 +120,31 @@ put(Name, Key, Value, Opts) ->
         {error, _} = E -> E
     end.
 
+-doc "Get-or-compute with default options. Same as `fetch/4` with empty options.".
 -spec fetch(cache_name(), key(), fun(() -> {ok, value()} | {error, term()})) ->
     {ok, value()} | {error, term()}.
 fetch(Name, Key, Fun) ->
     fetch(Name, Key, Fun, #{}).
 
+-doc """
+Return the cached value for `Key`, or compute and store it on a miss.
+
+On a miss `Fun` is called. `{ok, Value}` is stored (with `ttl` from `Opts` if
+given) and returned. `{error, Reason}` is returned and, if `cache_errors` is
+set, also stored as the cached value; a later hit then returns it as
+`{ok, {error, Reason}}`. An exception in `Fun` is returned as
+`{error, {Class, Reason, Stacktrace}}` and any other return as
+`{error, {bad_fun_return, Other}}`; neither is stored.
+
+With `single_flight` (the default), concurrent callers for the same key on
+this node wait for the first caller's result instead of calling `Fun`
+themselves. A waiter gets `{error, single_flight_timeout}` after `timeout` ms,
+or `{error, single_flight_lost_leader}` if the in-flight entry is gone by the
+time it registers as a waiter.
+
+Raises `badmatch` if storing the computed value fails, for example when no
+cache called `Name` is running.
+""".
 -spec fetch(cache_name(), key(), fun(() -> {ok, value()} | {error, term()}), fetch_opts()) ->
     {ok, value()} | {error, term()}.
 fetch(Name, Key, Fun, Opts) ->
@@ -107,6 +158,13 @@ fetch(Name, Key, Fun, Opts) ->
             end
     end.
 
+-doc """
+Remove `Key` from the cache `Name` on this node only.
+
+Also drops any in-flight single-flight entry for the key. Returns the
+adapter's result, or `{error, not_found}` when no cache called `Name` is
+running. Use `invalidate/2` to remove the key on every node.
+""".
 -spec delete(cache_name(), key()) -> ok | {error, term()}.
 delete(Name, Key) ->
     case nova_cache_registry:lookup(Name) of
@@ -118,6 +176,13 @@ delete(Name, Key) ->
             E
     end.
 
+-doc """
+Remove several keys from the cache `Name` on this node only.
+
+Uses the adapter's `delete_many/2` if exported, otherwise deletes the keys one
+at a time and returns `ok` regardless of individual results. Returns
+`{error, not_found}` when no cache called `Name` is running.
+""".
 -spec delete_many(cache_name(), [key()]) -> ok | {error, term()}.
 delete_many(Name, Keys) ->
     case nova_cache_registry:lookup(Name) of
@@ -133,6 +198,14 @@ delete_many(Name, Keys) ->
             E
     end.
 
+-doc """
+Remove one key or a list of keys locally, then broadcast the removal to other
+nodes through the configured invalidator.
+
+Returns the invalidator's `broadcast/2` result, or `ok` when no invalidator is
+configured. Raises `badmatch` if the local delete does not return `ok`, for
+example when no cache called `Name` is running.
+""".
 -spec invalidate(cache_name(), key() | [key()]) -> ok | {error, term()}.
 invalidate(Name, Key) when is_binary(Key) ->
     ok = delete(Name, Key),
@@ -141,6 +214,14 @@ invalidate(Name, Keys) when is_list(Keys) ->
     ok = delete_many(Name, Keys),
     broadcast_invalidation(Name, {delete_many, Name, Keys}).
 
+-doc """
+Remove every entry from the cache `Name` and broadcast a `clear` event through
+the configured invalidator.
+
+Logs the clear at `info` level. Returns the adapter's result (the broadcast
+result is ignored), or `{error, not_found}` when no cache called `Name` is
+running.
+""".
 -spec clear(cache_name()) -> ok | {error, term()}.
 clear(Name) ->
     logger:info(#{event => nova_cache_clear, name => Name}),

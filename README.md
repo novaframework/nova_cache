@@ -55,7 +55,7 @@ rebar3 mutate
 
 ## Documentation
 
-See the [guides](guides/) directory.
+See the guides: [Getting Started](guides/getting-started.md), [Adapters](guides/adapters.md), [Invalidation](guides/invalidation.md) and [Telemetry](guides/telemetry.md).
 
 ## License
 
