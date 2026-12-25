@@ -1,6 +1,8 @@
 -module(nova_cache_single_flight).
 -moduledoc false.
 
+-include("nova_cache_entry.hrl").
+
 -export([load/4, invalidate_local/2]).
 
 -define(TABLE, nova_cache_single_flight).
@@ -63,10 +65,10 @@ safe_apply(Fun) ->
 ttl_opts(#{ttl := T}) -> #{ttl => T};
 ttl_opts(_) -> #{}.
 
-cache_error_if_opted_in(Name, Key, Err, #{cache_errors := true}) ->
-    nova_cache:put(Name, Key, Err, #{ttl => 1000});
-cache_error_if_opted_in(Name, Key, Err, #{cache_errors := {true, #{ttl := T}}}) ->
-    nova_cache:put(Name, Key, Err, #{ttl => T});
+cache_error_if_opted_in(Name, Key, {error, R}, #{cache_errors := true}) ->
+    nova_cache:put(Name, Key, ?CACHED_ERROR(R), #{ttl => 1000});
+cache_error_if_opted_in(Name, Key, {error, R}, #{cache_errors := {true, #{ttl := T}}}) ->
+    nova_cache:put(Name, Key, ?CACHED_ERROR(R), #{ttl => T});
 cache_error_if_opted_in(_, _, _, _) ->
     ok.
 

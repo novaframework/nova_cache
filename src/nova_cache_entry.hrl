@@ -1,0 +1,1 @@
+-define(CACHED_ERROR(Reason), {'$nova_cache_error', Reason}).

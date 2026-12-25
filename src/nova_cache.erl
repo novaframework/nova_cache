@@ -32,6 +32,8 @@ ttl_only | strict` knob and netsplit behaviour.
 `nova_cache` is NOT a dependency of nova core and must never become one.
 """.
 
+-include("nova_cache_entry.hrl").
+
 -export([
     get/2,
     get/3,
@@ -60,7 +62,8 @@ Options for `fetch/4`.
   Default `true`.
 - `cache_errors`: store an `{error, Reason}` result from the load function.
   `true` stores it for 1000 ms; `{true, #{ttl => T}}` stores it for `T` ms.
-  Default off.
+  A later `fetch/4` with `cache_errors` set returns the stored error; `get/2`
+  and a `fetch/4` without it treat the entry as a miss. Default off.
 - `timeout`: how long, in milliseconds, a caller waiting on another caller's
   in-flight load waits before giving up. Default 5000.
 """.
@@ -78,20 +81,15 @@ Options for `fetch/4`.
 -doc """
 Look up `Key` in the cache `Name`.
 
-Returns `miss` when the key is absent or expired, when the adapter returns an
-error, or when no cache called `Name` is running.
+Returns `miss` when the key is absent or expired, when it holds an error
+stored by `fetch/4` with `cache_errors`, when the adapter returns an error, or
+when no cache called `Name` is running.
 """.
 -spec get(cache_name(), key()) -> {ok, value()} | miss.
 get(Name, Key) ->
-    case nova_cache_registry:lookup(Name) of
-        {ok, Adapter, State} ->
-            case Adapter:get(Key, State) of
-                {ok, V} -> {ok, V};
-                miss -> miss;
-                {error, _} -> miss
-            end;
-        {error, not_found} ->
-            miss
+    case lookup(Name, Key) of
+        {ok, V} -> {ok, V};
+        _ -> miss
     end.
 
 -doc "Like `get/2`, but returns the value directly, or `Default` on a miss.".
@@ -131,9 +129,9 @@ Return the cached value for `Key`, or compute and store it on a miss.
 
 On a miss `Fun` is called. `{ok, Value}` is stored (with `ttl` from `Opts` if
 given) and returned. `{error, Reason}` is returned and, if `cache_errors` is
-set, also stored as the cached value. A hit on a cached `{error, Reason}`
-returns `{error, Reason}` when `cache_errors` is set in `Opts`, and
-`{ok, {error, Reason}}` otherwise. An exception in `Fun` is returned as
+set, also stored. A stored error is returned as `{error, Reason}` while
+`cache_errors` is set in `Opts`; without it the entry counts as a miss and
+`Fun` is called again. An exception in `Fun` is returned as
 `{error, {Class, Reason, Stacktrace}}` and any other return as
 `{error, {bad_fun_return, Other}}`; neither is stored.
 
@@ -149,10 +147,12 @@ cache called `Name` is running.
 -spec fetch(cache_name(), key(), fun(() -> {ok, value()} | {error, term()}), fetch_opts()) ->
     {ok, value()} | {error, term()}.
 fetch(Name, Key, Fun, Opts) ->
-    case get(Name, Key) of
-        {ok, V} ->
-            hit(V, Opts);
-        miss ->
+    case {lookup(Name, Key), caches_errors(Opts)} of
+        {{ok, V}, _} ->
+            {ok, V};
+        {{cached_error, Reason}, true} ->
+            {error, Reason};
+        _ ->
             case maps:get(single_flight, Opts, true) of
                 true -> nova_cache_single_flight:load(Name, Key, Fun, Opts);
                 false -> compute_and_store(Name, Key, Fun, Opts)
@@ -236,10 +236,21 @@ clear(Name) ->
 
 %% Internal
 
-hit({error, _} = Err, #{cache_errors := CacheErrors}) when CacheErrors =/= false ->
-    Err;
-hit(V, _) ->
-    {ok, V}.
+lookup(Name, Key) ->
+    case nova_cache_registry:lookup(Name) of
+        {ok, Adapter, State} ->
+            case Adapter:get(Key, State) of
+                {ok, ?CACHED_ERROR(Reason)} -> {cached_error, Reason};
+                {ok, V} -> {ok, V};
+                _ -> miss
+            end;
+        {error, not_found} ->
+            miss
+    end.
+
+caches_errors(#{cache_errors := true}) -> true;
+caches_errors(#{cache_errors := {true, _}}) -> true;
+caches_errors(_) -> false.
 
 compute_and_store(Name, Key, Fun, Opts) ->
     case safe_apply(Fun) of
@@ -263,10 +274,10 @@ safe_apply(Fun) ->
 ttl_opts(#{ttl := T}) -> #{ttl => T};
 ttl_opts(_) -> #{}.
 
-maybe_cache_error(Name, Key, Err, #{cache_errors := true}) ->
-    put(Name, Key, Err, #{ttl => 1000});
-maybe_cache_error(Name, Key, Err, #{cache_errors := {true, #{ttl := T}}}) ->
-    put(Name, Key, Err, #{ttl => T});
+maybe_cache_error(Name, Key, {error, R}, #{cache_errors := true}) ->
+    put(Name, Key, ?CACHED_ERROR(R), #{ttl => 1000});
+maybe_cache_error(Name, Key, {error, R}, #{cache_errors := {true, #{ttl := T}}}) ->
+    put(Name, Key, ?CACHED_ERROR(R), #{ttl => T});
 maybe_cache_error(_, _, _, _) ->
     ok.
 

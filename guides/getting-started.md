@@ -60,6 +60,10 @@ Off by default. Opt in per call:
 nova_cache:fetch(user_lookup, <<"alice">>, F, #{cache_errors => {true, #{ttl => 5_000}}}).
 ```
 
+While the error is stored, a `fetch/4` with `cache_errors` set returns it
+without calling `F`. `get/2`, and `fetch/4` without `cache_errors`, treat the
+key as a miss.
+
 ## Invalidation across the cluster
 
 ```erlang
