@@ -10,7 +10,7 @@ opaque to `nova_cache` and passed back to every subsequent callback.
 
 In-process ETS table per cache. Direct concurrent reads and writes from the
 caller's process. Periodic sweep purges expired rows. Soft `max_size`
-enforced at sweep time with LRU-on-table-order eviction.
+enforced at sweep time, evicting rows in ETS table order (not LRU).
 
 Configuration:
 
