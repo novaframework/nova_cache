@@ -18,6 +18,7 @@ all() ->
         fetch_returns_cached_on_hit,
         fetch_caches_error_when_opted_in,
         fetch_returns_cached_error_on_hit,
+        fetch_without_cache_errors_recomputes,
         fetch_does_not_cache_error_by_default,
         ttl_expires_value,
         invalidate_removes_key,
@@ -89,13 +90,19 @@ fetch_returns_cached_on_hit(_) ->
 fetch_caches_error_when_opted_in(_) ->
     Err = {error, boom},
     Err = nova_cache:fetch(suite, <<"e">>, fun() -> Err end, #{cache_errors => true}),
-    {ok, Err} = nova_cache:get(suite, <<"e">>).
+    miss = nova_cache:get(suite, <<"e">>),
+    default = nova_cache:get(suite, <<"e">>, default).
 
 fetch_returns_cached_error_on_hit(_) ->
     Err = {error, gone},
     Opts = #{cache_errors => true},
     Err = nova_cache:fetch(suite, <<"e3">>, fun() -> Err end, Opts),
     Err = nova_cache:fetch(suite, <<"e3">>, fun() -> {ok, fresh} end, Opts).
+
+fetch_without_cache_errors_recomputes(_) ->
+    Err = {error, gone},
+    Err = nova_cache:fetch(suite, <<"e4">>, fun() -> Err end, #{cache_errors => true}),
+    {ok, fresh} = nova_cache:fetch(suite, <<"e4">>, fun() -> {ok, fresh} end).
 
 fetch_does_not_cache_error_by_default(_) ->
     Err = {error, nope},
