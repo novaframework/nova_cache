@@ -131,8 +131,9 @@ Return the cached value for `Key`, or compute and store it on a miss.
 
 On a miss `Fun` is called. `{ok, Value}` is stored (with `ttl` from `Opts` if
 given) and returned. `{error, Reason}` is returned and, if `cache_errors` is
-set, also stored as the cached value; a later hit then returns it as
-`{ok, {error, Reason}}`. An exception in `Fun` is returned as
+set, also stored as the cached value. A hit on a cached `{error, Reason}`
+returns `{error, Reason}` when `cache_errors` is set in `Opts`, and
+`{ok, {error, Reason}}` otherwise. An exception in `Fun` is returned as
 `{error, {Class, Reason, Stacktrace}}` and any other return as
 `{error, {bad_fun_return, Other}}`; neither is stored.
 
@@ -150,7 +151,7 @@ cache called `Name` is running.
 fetch(Name, Key, Fun, Opts) ->
     case get(Name, Key) of
         {ok, V} ->
-            {ok, V};
+            hit(V, Opts);
         miss ->
             case maps:get(single_flight, Opts, true) of
                 true -> nova_cache_single_flight:load(Name, Key, Fun, Opts);
@@ -235,6 +236,11 @@ clear(Name) ->
     end.
 
 %% Internal
+
+hit({error, _} = Err, #{cache_errors := CacheErrors}) when CacheErrors =/= false ->
+    Err;
+hit(V, _) ->
+    {ok, V}.
 
 compute_and_store(Name, Key, Fun, Opts) ->
     case safe_apply(Fun) of
