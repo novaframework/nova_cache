@@ -19,7 +19,9 @@ all() ->
         fetch_caches_error_when_opted_in,
         fetch_returns_cached_error_on_hit,
         fetch_does_not_cache_error_by_default,
-        ttl_expires_value
+        ttl_expires_value,
+        invalidate_removes_key,
+        invalidate_unknown_cache_returns_error
     ].
 
 init_per_suite(Config) ->
@@ -105,3 +107,12 @@ ttl_expires_value(_) ->
     {ok, fresh} = nova_cache:get(suite, <<"k">>),
     timer:sleep(150),
     miss = nova_cache:get(suite, <<"k">>).
+
+invalidate_removes_key(_) ->
+    ok = nova_cache:put(suite, <<"i">>, 1),
+    ok = nova_cache:invalidate(suite, <<"i">>),
+    miss = nova_cache:get(suite, <<"i">>).
+
+invalidate_unknown_cache_returns_error(_) ->
+    {error, not_found} = nova_cache:invalidate(no_such_cache, <<"k">>),
+    {error, not_found} = nova_cache:invalidate(no_such_cache, [<<"k">>]).
