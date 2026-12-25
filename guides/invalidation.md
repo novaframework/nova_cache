@@ -16,7 +16,7 @@ Configured via the `invalidation` key in the cache spec:
 | Mode          | Behaviour                                                                |
 | ------------- | ------------------------------------------------------------------------ |
 | `best_effort` | Subscribe to broadcasts; serve stale on miss. Default.                   |
-| `ttl_only`    | Skip broadcasts entirely; rely solely on TTL.                            |
+| `ttl_only`    | Do not subscribe to broadcasts; rely solely on TTL.                      |
 | `strict`      | Best-effort plus refuses to start without `ttl_default`. Bounds staleness.|
 
 ## Failure mode: a node misses a broadcast

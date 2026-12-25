@@ -29,10 +29,13 @@ Read from the cache spec in the `caches` app env:
 - `ttl_default`: TTL in milliseconds, or `infinity` (default).
 - `max_size`: row bound, or `infinity` (default).
 - `sweep_interval`: milliseconds between sweeps. Default 60000.
-- `invalidation`: `best_effort` (default), `ttl_only` or `strict`.
+- `invalidation`: `best_effort` (default), `ttl_only` or `strict`. A
+  `ttl_only` cache does not subscribe to the invalidator, so broadcasts from
+  other nodes never reach it and only TTL expires its rows.
 
 On start the adapter creates a public ETS table, registers the cache, and
-subscribes to the configured invalidator if there is one. Start fails with
+subscribes to the configured invalidator if there is one and `invalidation`
+is not `ttl_only`. Start fails with
 `{strict_invalidation_requires_ttl_default}` if `invalidation` is `strict`
 and `ttl_default` is `infinity`, and with `function_clause` for any other
 `invalidation` value.
@@ -131,7 +134,7 @@ init({Name, Opts}) ->
         ttl_default = TtlDefault
     },
     ok = nova_cache_registry:register(Name, ?MODULE, Handle),
-    _ = maybe_subscribe(Name, Handle),
+    _ = maybe_subscribe(Name, Mode),
     _ = schedule_sweep(Sweep),
     {ok, #state{
         name = Name,
@@ -212,7 +215,9 @@ validate_invalidation_mode(strict, infinity) ->
 validate_invalidation_mode(Mode, _) when Mode =:= best_effort; Mode =:= ttl_only; Mode =:= strict ->
     Mode.
 
-maybe_subscribe(Name, Handle) ->
+maybe_subscribe(_Name, ttl_only) ->
+    ok;
+maybe_subscribe(Name, _Mode) ->
     case application:get_env(nova_cache, invalidator, undefined) of
         undefined ->
             ok;
@@ -221,7 +226,6 @@ maybe_subscribe(Name, Handle) ->
             Mod:subscribe(Name, fun(Event) ->
                 Self ! {nova_cache_invalidation, Event}
             end),
-            _ = Handle,
             ok
     end.
 
