@@ -1,8 +1,9 @@
 # Telemetry
 
-`nova_cache` emits OpenTelemetry counters and spans when `opentelemetry_api`
-is available at runtime. The dependency is optional; callers without it still
-build and run.
+`nova_cache` emits OpenTelemetry spans when `opentelemetry_api` is available
+at runtime, and counters when `opentelemetry_api_experimental` is available
+too (the metrics API is still experimental upstream). Both are optional;
+callers without them still build and run, and nothing is emitted.
 
 ## Counters
 
@@ -23,13 +24,18 @@ build and run.
 | `nova_cache.put`      | `cache.name`, `cache.key.length`            |
 | `nova_cache.invalidate` | `cache.name`, `cache.invalidate.scope`    |
 
-`result` is `hit | miss | loaded | error`.
+`result` is `hit` (served from the cache), `loaded` (computed and stored) or
+`error` (the load failed, or a negatively cached error was returned).
+`cache.invalidate.scope` is `key` for one key and `keys` for a list. The
+`nova_cache.put` spans made while a `fetch` stores its value are children of
+the `nova_cache.fetch` span. A read that finds an expired row deletes it
+before counting the `ttl` eviction.
 
 ## Enabling
 
-Add `opentelemetry_api` to your project's `rebar.config`. `nova_cache`
-detects the module at runtime and starts emitting events. No configuration on
-`nova_cache` itself is required.
+Add `opentelemetry_api` (and `opentelemetry_api_experimental` for counters)
+to your project's `rebar.config`. `nova_cache` detects the modules at runtime
+and starts emitting. No configuration on `nova_cache` itself is required.
 
 Configure the trace/metric pipeline in your application's own
 OpenTelemetry setup.
