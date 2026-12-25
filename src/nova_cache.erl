@@ -33,6 +33,7 @@ ttl_only | strict` knob and netsplit behaviour.
 """.
 
 -include("nova_cache_entry.hrl").
+-include("nova_cache_otel.hrl").
 
 -export([
     get/2,
@@ -44,7 +45,8 @@ ttl_only | strict` knob and netsplit behaviour.
     delete/2,
     delete_many/2,
     invalidate/2,
-    clear/1
+    clear/1,
+    refresh_telemetry/0
 ]).
 
 -doc "Name of a cache, as given in the `caches` app env or to the supervisor.".
@@ -113,9 +115,14 @@ Returns the adapter's result, or `{error, not_found}` when no cache called
 """.
 -spec put(cache_name(), key(), value(), put_opts()) -> ok | {error, term()}.
 put(Name, Key, Value, Opts) ->
-    case nova_cache_registry:lookup(Name) of
-        {ok, Adapter, State} -> Adapter:put(Key, Value, Opts, State);
-        {error, _} = E -> E
+    Span = nova_cache_otel:start_span('nova_cache.put', key_attributes(Name, Key)),
+    try
+        case nova_cache_registry:lookup(Name) of
+            {ok, Adapter, State} -> Adapter:put(Key, Value, Opts, State);
+            {error, _} = E -> E
+        end
+    after
+        nova_cache_otel:end_span(Span, #{})
     end.
 
 -doc "Get-or-compute with default options. Same as `fetch/4` with empty options.".
@@ -147,16 +154,15 @@ cache called `Name` is running.
 -spec fetch(cache_name(), key(), fun(() -> {ok, value()} | {error, term()}), fetch_opts()) ->
     {ok, value()} | {error, term()}.
 fetch(Name, Key, Fun, Opts) ->
-    case {lookup(Name, Key), caches_errors(Opts)} of
-        {{ok, V}, _} ->
-            {ok, V};
-        {{cached_error, Reason}, true} ->
-            {error, Reason};
-        _ ->
-            case maps:get(single_flight, Opts, true) of
-                true -> nova_cache_single_flight:load(Name, Key, Fun, Opts);
-                false -> compute_and_store(Name, Key, Fun, Opts)
-            end
+    Span = nova_cache_otel:start_span('nova_cache.fetch', key_attributes(Name, Key)),
+    try fetched(Name, Key, Fun, Opts) of
+        {Source, Result} ->
+            nova_cache_otel:end_span(Span, #{result => fetch_result(Source, Result)}),
+            Result
+    catch
+        Class:Reason:Stack ->
+            nova_cache_otel:end_span(Span, #{result => ~"error"}),
+            erlang:raise(Class, Reason, Stack)
     end.
 
 -doc """
@@ -210,9 +216,13 @@ broadcast.
 """.
 -spec invalidate(cache_name(), key() | [key()]) -> ok | {error, term()}.
 invalidate(Name, Key) when is_binary(Key) ->
-    then_broadcast(delete(Name, Key), Name, {delete, Name, Key});
+    invalidated(Name, ~"key", fun() ->
+        then_broadcast(delete(Name, Key), Name, {delete, Name, Key})
+    end);
 invalidate(Name, Keys) when is_list(Keys) ->
-    then_broadcast(delete_many(Name, Keys), Name, {delete_many, Name, Keys}).
+    invalidated(Name, ~"keys", fun() ->
+        then_broadcast(delete_many(Name, Keys), Name, {delete_many, Name, Keys})
+    end).
 
 -doc """
 Remove every entry from the cache `Name` and broadcast a `clear` event through
@@ -234,19 +244,66 @@ clear(Name) ->
             E
     end.
 
+-doc """
+Re-check which OpenTelemetry modules are available and which meter to use.
+
+nova_cache decides this once, on its first span or counter, and caches the
+answer. Call this after starting the OpenTelemetry SDK, or after adding
+`opentelemetry_api` to a running node, if that happens after the first cache
+call; until then spans and counters follow the cached answer.
+""".
+-spec refresh_telemetry() -> ok.
+refresh_telemetry() ->
+    nova_cache_otel:refresh().
+
 %% Internal
 
-lookup(Name, Key) ->
-    case nova_cache_registry:lookup(Name) of
-        {ok, Adapter, State} ->
-            case Adapter:get(Key, State) of
-                {ok, ?CACHED_ERROR(Reason)} -> {cached_error, Reason};
-                {ok, V} -> {ok, V};
-                _ -> miss
-            end;
-        {error, not_found} ->
-            miss
+fetched(Name, Key, Fun, Opts) ->
+    case {lookup(Name, Key), caches_errors(Opts)} of
+        {{ok, V}, _} ->
+            {cache, {ok, V}};
+        {{cached_error, Reason}, true} ->
+            {cache, {error, Reason}};
+        _ ->
+            case maps:get(single_flight, Opts, true) of
+                true -> {load, nova_cache_single_flight:load(Name, Key, Fun, Opts)};
+                false -> {load, compute_and_store(Name, Key, Fun, Opts)}
+            end
     end.
+
+fetch_result(_, {error, _}) -> ~"error";
+fetch_result(cache, {ok, _}) -> ~"hit";
+fetch_result(load, {ok, _}) -> ~"loaded".
+
+invalidated(Name, Scope, Fun) ->
+    Attributes = #{'cache.name' => atom_to_binary(Name), 'cache.invalidate.scope' => Scope},
+    Span = nova_cache_otel:start_span('nova_cache.invalidate', Attributes),
+    try
+        Fun()
+    after
+        nova_cache_otel:end_span(Span, #{})
+    end.
+
+key_attributes(Name, Key) ->
+    #{'cache.name' => atom_to_binary(Name), 'cache.key.length' => byte_size(Key)}.
+
+lookup(Name, Key) ->
+    Result =
+        case nova_cache_registry:lookup(Name) of
+            {ok, Adapter, State} ->
+                case Adapter:get(Key, State) of
+                    {ok, ?CACHED_ERROR(Reason)} -> {cached_error, Reason};
+                    {ok, V} -> {ok, V};
+                    _ -> miss
+                end;
+            {error, not_found} ->
+                miss
+        end,
+    case persistent_term:get(?OTEL_METER, undefined) of
+        none -> ok;
+        _ -> nova_cache_otel:read(Name, Result)
+    end,
+    Result.
 
 caches_errors(#{cache_errors := true}) -> true;
 caches_errors(#{cache_errors := {true, _}}) -> true;

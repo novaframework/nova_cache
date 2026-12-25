@@ -68,14 +68,16 @@ and `ttl_default` is `infinity`, and with `function_clause` for any other
 start_link(Name, Opts) ->
     gen_server:start_link(?MODULE, {Name, Opts}, []).
 
--doc "Read `Key` directly from the table. Returns `miss` for an absent key or one whose expiry has passed.".
+-doc "Read `Key` directly from the table. Returns `miss` for an absent key or one whose expiry has passed; an expired row is deleted.".
 -spec get(nova_cache_adapter:key(), #handle{}) -> {ok, nova_cache_adapter:value()} | miss.
-get(Key, #handle{table = T}) ->
+get(Key, #handle{name = Name, table = T}) ->
     Now = erlang:monotonic_time(millisecond),
     case ets:lookup(T, Key) of
         [{Key, Value, ExpiresAt}] when ExpiresAt =:= infinity orelse ExpiresAt > Now ->
             {ok, Value};
-        [{Key, _, _}] ->
+        [{Key, _, _} = Expired] ->
+            true = ets:delete_object(T, Expired),
+            evicted(Name, ~"ttl", 1),
             miss;
         [] ->
             miss
@@ -154,9 +156,9 @@ handle_cast(_, S) ->
     {noreply, S}.
 
 -doc false.
-handle_info(sweep, S = #state{table = T, sweep_interval = I, max_size = Max}) ->
-    _ = sweep_expired(T),
-    enforce_max_size(T, Max),
+handle_info(sweep, S = #state{name = Name, table = T, sweep_interval = I, max_size = Max}) ->
+    evicted(Name, ~"sweep", sweep_expired(T)),
+    evicted(Name, ~"max_size", enforce_max_size(T, Max)),
     _ = schedule_sweep(I),
     {noreply, S};
 handle_info({nova_cache_invalidation, Event}, S) ->
@@ -192,11 +194,14 @@ sweep_expired(T) ->
     ets:select_delete(T, MatchSpec).
 
 enforce_max_size(_T, infinity) ->
-    ok;
+    0;
 enforce_max_size(T, Max) when is_integer(Max) ->
     case ets:info(T, size) of
-        N when N =< Max -> ok;
-        N -> evict_oldest(T, N - Max)
+        N when N =< Max ->
+            0;
+        N ->
+            ok = evict_oldest(T, N - Max),
+            N - Max
     end.
 
 evict_oldest(_T, N) when N =< 0 ->
@@ -209,6 +214,11 @@ evict_oldest(T, N) ->
             ets:delete(T, Key),
             evict_oldest(T, N - 1)
     end.
+
+evicted(Name, Reason, N) ->
+    ok = nova_cache_otel:count('nova_cache.evict', N, #{
+        'cache.name' => atom_to_binary(Name), reason => Reason
+    }).
 
 validate_invalidation_mode(strict, infinity) ->
     error({strict_invalidation_requires_ttl_default});
